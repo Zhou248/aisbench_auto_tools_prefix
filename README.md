@@ -1,5 +1,10 @@
 # aisbench_auto_tools_prefix
 
+## 变长输入、变长输出分支
+
+`codex/variable-input-variable-output` 保留现有变长输入功能，并加入逐请求变长输出预算。
+配置安装、完整命令和复现说明见 [README-variable-output.md](README-variable-output.md)。
+
 # 最新更新（2026/8/14）
 1、并发获取vllm metrics信息
 2、优化prefix cache命中率计算和日志存储

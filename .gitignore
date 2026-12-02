@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.log
+aisbench_result.csv
+picked_ids.txt
+temp_api.py
+backups/
+outputs/
+tmp/
+*.bak.*
+*.output-lengths.json
+*-out-*.jsonl

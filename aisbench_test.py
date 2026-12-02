@@ -7,6 +7,14 @@ import subprocess
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from config import *
+from output_lengths import add_output_length_arguments, output_length_spec, prepare_output_dataset
+
+# Local inference traffic must bypass the container's download proxy.
+_local_bypass_targets = ("127.0.0.1", "localhost")
+for _proxy_key in ("no_proxy", "NO_PROXY"):
+    _bypass = [host.strip() for host in os.environ.get(_proxy_key, "").split(",") if host.strip()]
+    os.environ[_proxy_key] = ",".join(dict.fromkeys([*_bypass, *_local_bypass_targets]))
+
 from generate_dataset import *
 from save_file import get_data, save_csv, save_log
 from cal_prefix_hit_rate import *
@@ -36,7 +44,13 @@ def parse_arguments():
     parser.add_argument("--length_std", type=float, default=None, help="gaussian std for variable length")
     parser.add_argument("--length_min", type=int, default=None, help="min length for uniform range or gaussian clip")
     parser.add_argument("--length_max", type=int, default=None, help="max length for uniform range or gaussian clip")
-    return parser.parse_args()
+    add_output_length_arguments(parser)
+    args = parser.parse_args()
+    try:
+        output_length_spec(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+    return args
 
 def symlink_force(target, link_name):
     logging.info(f"make symlink: {link_name} ==> {target}")
@@ -88,10 +102,12 @@ def create_gsm8k_dataset(dataset_type, input_len, data_num, model_path, dataset_
     return prefix_jsonl_path, dataset_jsonl_path
 
 def generate_aisbench_command(DEFAULT_PERFORMANCE_TEST):
+    dataset_config = ("gsm8k_gen_0_shot_cot_str_perf_variable_output"
+                      if variable_output_spec is not None else "gsm8k_gen_0_shot_cot_str_perf")
     if test_accuracy:
-        ais_bench_cmd = f"ais_bench --models vllm_api_chat_temp --datasets gsm8k_gen_0_shot_cot_str_perf --work-dir {OUTPUT_DIR} --dump-eval-details"
+        ais_bench_cmd = f"ais_bench --models vllm_api_chat_temp --datasets {dataset_config} --work-dir {OUTPUT_DIR} --dump-eval-details"
     else:
-        ais_bench_cmd = f"ais_bench --models vllm_api_chat_temp --datasets gsm8k_gen_0_shot_cot_str_perf --mode perf --summarizer {DEFAULT_PERFORMANCE_TEST} --work-dir {OUTPUT_DIR} --debug --num-warmups 0 2>&1 | tee -a aisbench.log | tee -a aisbench_all.log"
+        ais_bench_cmd = f"ais_bench --models vllm_api_chat_temp --datasets {dataset_config} --mode perf --summarizer {DEFAULT_PERFORMANCE_TEST} --work-dir {OUTPUT_DIR} --debug --num-warmups 0 2>&1 | tee -a aisbench.log | tee -a aisbench_all.log"
     return ais_bench_cmd
 
 def generate_test_dataset(src_file, dst_dir):
@@ -303,6 +319,7 @@ def setup_logging():
 
 if __name__ == '__main__':
     args = parse_arguments()
+    variable_output_spec = output_length_spec(args)
     input_len = args.input_len
     output_len = args.output_len
     data_num = args.data_num
@@ -394,6 +411,17 @@ if __name__ == '__main__':
             sys.exit(1)
         src_file_data = dataset_path_input
         src_file_prefix = ""
+
+    if variable_output_spec is not None:
+        src_file_data, output_manifest = prepare_output_dataset(
+            src_file_data, DATASET_PATH, output_len, seed, variable_output_spec)
+        # Dataset budgets take priority; the model fallback covers their maximum.
+        output_len = str(output_manifest['max'])
+        if prefix_test and dataset_type == "prefix_cache":
+            if not src_file_prefix:
+                raise ValueError("--prefix_test requires a generated prefix dataset")
+            src_file_prefix, _ = prepare_output_dataset(
+                src_file_prefix, DATASET_PATH, 1, seed)
 
     dst_dir = os.path.join(WORK_PATH, "ais_bench/datasets/gsm8k")
 
